@@ -8,3 +8,4 @@ out/
 .session_orchestrator/
 
 node_modules/
+agy-capability.json

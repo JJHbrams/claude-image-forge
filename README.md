@@ -9,15 +9,17 @@ Claude 세션에 **이미지 생성을 붙이는 외장 모듈**. Claude는 이�
 몇 개로 되어 있다.
 
 ```
-Claude ──MCP──► image-forge ──┬─► 로컬 모델 (ComfyUI)      쿼터 없음
-                              ├─► 구독 CLI (codex / agy)   키 없음
-                              ├─► API (Gemini)             키 필요
-                              └─► 전부 막힘 → SVG로 안내
+Claude ──MCP──► image-forge ──┬─► 1. Codex gpt-image        구독 쿼터, 키 없음
+                              ├─► 2. Antigravity (agy)      구독 쿼터, 키 없음
+                              ├─► 3. 로컬 (ComfyUI/Flux)    쿼터 없음 · 없으면 설치 제안
+                              └─► 4. 전부 불가 → SVG로 안내
+
+                              (Gemini API 는 체인 밖 — --tier gemini 로 명시할 때만, 종량 과금)
 ```
 
 백엔드 하나가 막혀도 다음으로 내려간다. 어느 티어가 그렸는지는 매번 결과에 적힌다 —
 로컬은 공짜지만 느리고, 구독 티어는 네 코딩 쿼터를 깎고, API는 돈을 쓴다. 어느 쪽을
-썼는지 모르면 안 되는 차이다.
+썼는지 모르면 안 되는 차이다. 돈이 드는 Gemini API 는 자동으로 쓰이지 않는다.
 
 ## 설치
 
@@ -44,16 +46,36 @@ Claude Code 를 재시작하거나 `/mcp` 로 재연결하면 `generate_image` �
 개발자 모드가 꺼져 있으면 스킬이 **링크가 아니라 복사**로 들어간다 — 그 경우 스킬을
 고친 뒤 스크립트를 다시 돌려야 반영된다. 스크립트가 어느 쪽인지 알려준다.
 
-API 티어를 쓰려면 `.env` 에 키를 채운다. 키는 argv·URL·로그에 싣지 않으며 `.env` 는
-gitignore 되어 있다. **나머지 티어는 키 없이 돈다.**
+Gemini API 를 `--tier gemini` 로 명시해서 쓰려면 `.env` 에 키를 채운다. 키는
+argv·URL·로그에 싣지 않으며 `.env` 는 gitignore 되어 있다. **자동 체인(codex → agy →
+로컬)은 키 없이 돈다.**
 
 ## 로컬 티어 설치 (선택)
 
-없어도 모듈은 돈다 — 구독 CLI 나 API 로 내려간다. 다만 **로컬만 쿼터가 없다.** 장당
+없어도 모듈은 돈다 — 구독 CLI 로 내려간다. 다만 **로컬만 쿼터가 없다.** 장당
 8초에 20장 뽑아 고르는 게 가능한 건 여기뿐이라, GPU 가 있으면 깔 값어치가 있다.
 
 설치 스크립트는 **이걸 받아주지 않는다.** 수십 GB 를 묻지도 않고 내려받는 건 남의
 디스크와 회선에 대한 결정이라, 무엇이 없는지만 알려주고 판단은 넘긴다.
+
+### 설치 제안과 거절
+
+이미지 모델이 하나도 없는데 이 PC 가 돌릴 수 있으면(NVIDIA VRAM 7.5 GB 이상, RAM
+16 GB 이상, 고정 드라이브 중 25 GB 이상 여유) 체인은 SVG 로 내려가지 않고
+`tier: "offer_local"` (exit 5) 로 멈춰 설치 단계와 대상 폴더를 알려준다. 호출한 Claude 가
+사용자에게 **설치할지 거절할지 묻는다.**
+
+- 설치: 아래 1~3 단계를 하고 `.env` 에 `COMFY_DIR=<설치 폴더>` 를 적은 뒤 다시 시도
+- 거절: `--decline-local` (MCP 는 `decline_local_install: true`) → `IMAGE_FORGE_LOCAL=declined`
+  가 env 파일에 기록되어 이후 제안 없이 SVG 로 내려간다. 그 줄을 지우면 되돌아간다.
+  `--tier comfy` 로 명시하면 거절 기록을 무시하고 다시 제안한다.
+- 하드웨어가 모자라면 제안 없이 `svg` + `local.feasible: false` 와 사유가 나온다.
+
+| 환경변수 | 용도 |
+|---|---|
+| `IMAGE_FORGE_LOCAL` | `declined` 이면 로컬 설치 제안을 건너뜀 (프로세스 환경이 파일보다 우선) |
+| `NVIDIA_SMI_BIN` | 하드웨어 탐지가 쓸 `nvidia-smi` 경로. 기본은 System32 → PATH |
+| `IMAGE_FORGE_ENV_FILE` | 읽고 쓰는 env 파일 경로. 기본은 저장소의 `.env` |
 
 ### 1. ComfyUI
 
@@ -98,7 +120,8 @@ cd <포터블 폴더>
 | `prompt` | **필수.** 소재·팔레트·분위기·구도를 구체적으로. 글자는 요구하지 말 것 |
 | `output_path` | 절대경로. 생략하면 서버 기본 출력 폴더. **상대경로는 거부된다** |
 | `size` | `WIDTHxHEIGHT`, 16의 배수로 반올림. 기본 `1024x1024` |
-| `tier` | 특정 백엔드 강제. 디버깅용 |
+| `tier` | 특정 백엔드 강제 (`codex`/`agy`/`comfy`/`gemini`). `gemini` 는 이렇게 명시해야만 쓰인다 |
+| `decline_local_install` | `true` 면 로컬 모델 설치 거절을 기록 (`offer_local` 에 사용자가 거절했을 때만) |
 
 상대경로를 거부하는 건 까다로워서가 아니다. MCP 서버는 **클라이언트가 실행된 곳**에서
 뜨고, 그 cwd는 호출자가 생각한 디렉터리가 아니다. 조용히 엉뚱한 데 쓰느니 거절한다.
@@ -109,16 +132,16 @@ cd <포터블 폴더>
 |---|---|---|---|
 | T1 | gpt-image-2 (`codex exec`) | ChatGPT 구독 쿼터 | Codex CLI 로그인 |
 | T2 | `generate_image` (`agy --print`) | Google 구독 쿼터 | agy CLI 로그인 |
-| T2.5 | 로컬 (ComfyUI) | **무료·무제한** | GPU + 체크포인트 ([설치](#로컬-티어-설치-선택)) |
-| T2b | `gemini-2.5-flash-image` REST | 종량 과금 | `GEMINI_API_KEY` |
-| T3 | — | — | 래스터 불가. SVG로 안내 |
+| T3 | 로컬 (ComfyUI) | **무료·무제한** | GPU + 체크포인트 ([설치](#로컬-티어-설치-선택)). 없으면 설치 제안 |
+| T4 | — | — | 래스터 불가. SVG로 안내 |
+| 명시 전용 | `gemini-2.5-flash-image` REST (`--tier gemini`) | 종량 과금 | `GEMINI_API_KEY`. 자동 체인에 들어가지 않는다 |
 
 T1·T2는 같은 모양이다 — **로컬에 깔려서 이미 로그인된 에이전트 CLI를 헤드리스로 모는
 것.** 로컬 CLI를 확인하기 전에 API 키부터 찾는 건 이 모듈이 처음에 틀렸던 부분이다.
 
 ### 꺼져 있는 것과 없는 것은 다르다
 
-T3(SVG)로 내려가는 건 **이 기계에 이미지 모델이 아예 없을 때뿐**이다. 깔려 있는데 꺼져
+T4(SVG)로 내려가는 건 **이 기계에 이미지 모델이 아예 없을 때뿐**이다. 깔려 있는데 꺼져
 있거나 설정이 어긋난 거라면 체인은 `tier: "blocked"` (exit 4)로 멈추고 **뭘 켜야 하는지**
 알려준다. 그냥 SVG를 그려버리면 놀고 있는 GPU 옆에서 손으로 그라디언트를 칠하는 꼴이고,
 사용자는 자기가 뭘 안 켰는지도 모른 채 못한 결과물을 받는다.
@@ -131,6 +154,19 @@ T3(SVG)로 내려가는 건 **이 기계에 이미지 모델이 아예 없을 �
 ComfyUI가 꺼져 있으면 드라이브를 2단계까지 훑어 설치 위치를 찾아 **실제 실행 명령**을
 준다. 탐색이 닿지 않는 곳에 있으면 `.env` 의 `COMFY_DIR` 로 지정하면 된다.
 
+### agy 문제 해결
+
+| `attempts` 의 reason | 뜻 | 조치 |
+|---|---|---|
+| `model_not_available` | agy 가 `AGY_MODEL` 이름을 거부 (`blocked`, exit 4) | 결과에 나온 모델 목록 중 하나를 `AGY_MODEL` 에 적거나, 아예 지운다. 기본값은 없다 — 설정했을 때만 `--model` 이 넘어간다 |
+| `no_image_tool` | 이 agy 버전의 print 모드에는 `generate_image` 가 없다 | 계정 등급이 이미지 생성을 포함하지 않을 수 있다 (무료 계정). `--tier codex`/`comfy` 를 쓴다 |
+| `upstream_500` / `timeout` / `turn_timeout` / `quota_exhausted` / `agy_failed` | 그 밖의 실패 (`AGY_TIMEOUT_MS`, 기본 90000 ms 로 제한) | `detail` 에 agy 출력 끝 300자가 들어 있다 (명령행·프롬프트는 싣지 않는다) |
+
+**자동 체인에서는** `model_not_available` 외의 agy 실패를 막힘으로 보지 않고 건너뛰어 로컬/SVG 로
+계속 간다. 실패는 agy 바이너리(크기+mtime)별로 24시간 기억되어(`agy-capability.json`, env 파일
+옆) 그동안 agy 를 다시 호출하지 않는다 (`cached: true`). 지금 다시 시도하려면 그 파일을 지우거나
+`--tier agy` 로 고정한다. 고정 호출은 항상 다시 시도하고 실패하면 `blocked` (exit 4) 다.
+
 ## 알아둘 것
 
 - **글자를 생성시키지 마라.** 이 모델들은 레터링을 못 한다. 계기판·간판·책처럼 글자가
@@ -138,7 +174,7 @@ ComfyUI가 꺼져 있으면 드라이브를 2단계까지 훑어 설치 위치�
   제목이 필요하면 배경만 생성하고 글자는 `scripts/compose*.mjs` 로 얹는다.
 - **로고·아이콘은 티어와 무관하게 SVG 가 맞다.** 래스터로 뽑지 말 것.
 - **gpt-image-2 는 투명 배경을 지원하지 않는다.** 알파가 필요하면 후처리하거나 SVG로.
-- **Gemini 무료 키로는 T2b 가 영원히 안 된다.** 소진이 아니라 미할당이다 —
+- **Gemini 무료 키로는 `--tier gemini` 가 영원히 안 된다.** 소진이 아니라 미할당이다 —
   `generate_content_free_tier_requests, limit: 0`. 결제를 붙인 프로젝트의 키여야 한다.
 - **T1 은 코딩 쿼터를 같이 깎는다.** 이미지 생성은 텍스트 턴 대비 3~5배 빠르게 소모된다.
 

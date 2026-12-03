@@ -2,8 +2,9 @@
 // image-forge — an MCP server that gives a Claude session image generation.
 //
 // One tool, generate_image, backed by the tier fallback chain in scripts/gen.mjs:
-// a local model first where one is running, then whatever subscription or API
-// tiers are configured, and a clear refusal when none are reachable.
+// Codex gpt-image, then Antigravity (agy), then a local ComfyUI/Flux model
+// (offering to install one when absent), and a clear refusal when none are reachable.
+// The metered Gemini API runs only when asked for with tier "gemini".
 //
 // Nothing here resolves against the caller's cwd. An MCP client starts its
 // servers wherever it happens to be running — which may be a directory this
@@ -80,9 +81,11 @@ function preflight() {
 const TOOL = {
   name: 'generate_image',
   description:
-    'Generate an image from a text prompt and write it to disk. Tries each configured ' +
-    'backend in order and reports which one produced the image. Returns the absolute ' +
-    'file path. Not for logos or icons — those belong in SVG.',
+    'Generate an image from a text prompt and write it to disk. Tries Codex gpt-image, ' +
+    'then Antigravity, then a local ComfyUI/Flux model, and reports which one produced the ' +
+    'image. If no model is installed but this machine could run one, the result offers a ' +
+    'local install: ask the user, then retry or set decline_local_install. Returns the ' +
+    'absolute file path. Not for logos or icons — those belong in SVG.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -102,20 +105,27 @@ const TOOL = {
       },
       tier: {
         type: 'string',
-        description: 'Force one backend instead of trying them in order. Debugging aid.',
+        description: 'Force one backend (codex, agy, comfy, gemini) instead of trying them in order. ' +
+          '"gemini" is the metered API and is never used unless named here.',
+      },
+      decline_local_install: {
+        type: 'boolean',
+        description: 'Set true ONLY after the user said no to installing a local image model ' +
+          '(after an offer_local result). Records the decision so the offer is not repeated.',
       },
     },
     required: ['prompt'],
   },
 };
 
-function runGenerator({ prompt, output_path, size, tier }) {
+function runGenerator({ prompt, output_path, size, tier, decline_local_install }) {
   const out = resolveOutput(output_path);
   if (out.error) return Promise.resolve({ ok: false, error: out.error });
 
   const args = [GEN, '--prompt', prompt, '--out', out.path];
   if (size) args.push('--size', size);
   if (tier) args.push('--tier', tier);
+  if (decline_local_install === true) args.push('--decline-local');
 
   return new Promise((done) => {
     const child = execFile(
@@ -158,6 +168,35 @@ function describe(result) {
       `To fix:\n${fixes}\n\n` +
       'Do NOT hand-author an SVG instead. Tell the user exactly what to start or set, ' +
       'and retry once they say it is up.';
+  }
+
+  // No model is installed but this machine could run one. The decision is the
+  // user's (tens of GB of downloads), so hand it over instead of drawing an SVG.
+  if (result.tier === 'offer_local') {
+    const hw = result.hardware || {};
+    const gpu = hw.gpu ? `${hw.gpu.name}, ${hw.gpu.vramMB} MiB VRAM` : 'no GPU detected';
+    const disks = (hw.disks || []).map((d) => `${d.root} ${d.freeGB} GB free`).join(', ') || 'unknown';
+    const inst = result.install || {};
+    const steps = (inst.steps || []).map((s, i) => `  ${i + 1}. ${s}`).join('\n');
+    const warn = (result.warnings || []).map((w) => `  - ${w}`).join('\n');
+    const dec = result.decline || {};
+    return 'No image model is installed, but this machine can run one locally (free, unlimited).\n\n' +
+      `Hardware: ${gpu}; ${hw.ramGB} GB RAM; disks: ${disks}\n` +
+      (warn ? `Notes:\n${warn}\n` : '') +
+      `\nTo install (about ${inst.downloadGB} GB download, ${inst.diskNeededGB} GB free needed):\n${steps}\n\n` +
+      'To decline: call generate_image again with decline_local_install: true ' +
+      `(writes IMAGE_FORGE_LOCAL=declined to ${dec.envFile}; delete that line to undo).\n\n` +
+      'Ask the user whether to install or decline. Do not draw an SVG yet.';
+  }
+
+  if (result.tier === 'svg' && result.local?.declined) {
+    return `No backend produced an image.\n${tried}\n\n` +
+      'The user declined a local model install earlier. Author an SVG instead.';
+  }
+  if (result.tier === 'svg' && result.local?.feasible === false) {
+    return `No backend produced an image.\n${tried}\n\n` +
+      `This machine cannot run the local model: ${(result.local.reasons || []).join('; ')}. ` +
+      'Author an SVG instead.';
   }
 
   return `No backend produced an image.\n${tried || '  ' + (result.error || 'unknown')}` +
@@ -210,7 +249,8 @@ async function handle(msg) {
       }
       const result = await runGenerator(args);
       return reply(id, {
-        isError: !result.ok,
+        // An offer is a question for the user, not a failure.
+        isError: !result.ok && result.tier !== 'offer_local',
         content: [{ type: 'text', text: describe(result) }],
       });
     }
