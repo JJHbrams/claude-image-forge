@@ -1,6 +1,6 @@
 ---
 name: image-forge
-description: Generate images — hero art, textures, backgrounds, illustrations, thumbnails, OG images, README banners — through an external image model, since Claude cannot draw. Use whenever a task needs a raster image made rather than found. Also use when the request names the machinery instead of the task — ComfyUI, Flux, Stable Diffusion, SDXL, a local or GPU model, gpt-image, DALL-E, Imagen, Gemini, nano-banana, "the image MCP", "the local model", "image-forge" — including a demand for one specific backend, which this skill honours with its tier flag. Korean requests belong here too — 그림 그려줘, 그려줘, 이미지 생성/만들어줘, 배너·썸네일·일러스트·배경·표지 만들어줘, 컴피·컴피유아이·플럭스·로컬 모델로 뽑아줘. Tries a local model, then subscription CLIs, then an API, and says which one produced the image. Do not use for logos, icons or diagrams, which belong in SVG.
+description: Generate images — hero art, textures, backgrounds, illustrations, thumbnails, OG images, README banners — through an external image model, since Claude cannot draw. Use whenever a task needs a raster image made rather than found. Also use when the request names the machinery instead of the task — ComfyUI, Flux, Stable Diffusion, SDXL, a local or GPU model, gpt-image, DALL-E, Imagen, Gemini, nano-banana, "the image MCP", "the local model", "image-forge" — including a demand for one specific backend, which this skill honours with its tier flag. Korean requests belong here too — 그림 그려줘, 그려줘, 이미지 생성/만들어줘, 배너·썸네일·일러스트·배경·표지 만들어줘, 컴피·컴피유아이·플럭스·로컬 모델로 뽑아줘. Tries Codex gpt-image first, then Antigravity nano-banana, then a local ComfyUI/Flux model (offering to install one when none exists), then falls back to a hand-authored SVG, and says which one produced the image. The metered Gemini API is used only when explicitly asked for. Do not use for logos, icons or diagrams, which belong in SVG.
 ---
 
 # image-forge
@@ -24,13 +24,18 @@ code alone.
 {"ok":true,"tier":"comfy","path":"...","mime":"image/png","bytes":184320,"elapsedMs":8412}
 ```
 
-Three outcomes, and they are not interchangeable:
+The automatic order is Codex gpt-image, then Antigravity (agy, nano-banana),
+then local ComfyUI/Flux, then SVG. The Gemini API is never in that chain; it
+runs only with an explicit `tier: gemini`.
+
+Four outcomes, and they are not interchangeable:
 
 | `tier` | exit | means | what to do |
 |---|---|---|---|
 | a backend name | 0 | image written | report which tier ran |
 | `blocked` | 4 | a backend is installed but off or misconfigured | relay `remedies`, stop, retry after |
-| `svg` | 3 | no raster backend exists here | hand-author the SVG |
+| `offer_local` | 5 | no model installed, but this machine can run one | ask the user, see below. Do not draw an SVG yet |
+| `svg` | 3 | no raster backend here (or the local install was declined / is infeasible) | hand-author the SVG |
 
 **Always tell the user which tier ran.** The difference matters to them: the
 local tier is free and unlimited, the subscription tiers spend the quota they
@@ -46,7 +51,12 @@ letting the chain pick:
 |---|---|
 | ComfyUI, Flux, SDXL, local, GPU, 로컬, 컴피 | `comfy` |
 | gpt-image, Codex, ChatGPT | `codex` |
-| Gemini, nano-banana, agy | `agy` (subscription) or `gemini` (API key) |
+| nano-banana, Antigravity, agy | `agy` (subscription) |
+| Gemini API, "use the Gemini key" | `gemini` (explicit API, metered; never chosen automatically) |
+
+In the automatic chain, agy failures (other than a rejected `AGY_MODEL`) are
+skipped for 24 h per agy version; delete `agy-capability.json` (next to the env
+file) to retry now. Agy needs an account tier that includes image generation.
 
 A named tier is pinned, not preferred: it does not fall through to the others.
 If it comes back `blocked`, say what to switch on rather than quietly running a
@@ -78,6 +88,11 @@ node <image-forge>/scripts/compose.mjs --plate <png> --out <png> --title "..." [
 node <image-forge>/scripts/compose-panel.mjs --plate <png> --out <png> --lines "A|B|C" [--rect x,y,w,h]
 ```
 
+For a README banner with a title, tagline and chips, use the `readme-forge`
+skill's layout renderer when it is available; it produces the finished banner
+from a plate generated here. `compose.mjs` stays the tool for a simple centred
+title.
+
 Pass `--grid` first to render a coordinate ruler over the plate and read the
 placement off it. One measured look beats several guessed renders.
 
@@ -108,11 +123,30 @@ The one thing that is never an answer here: producing a lesser image and
 mentioning the failure in passing. The user cannot start a service they were
 not told was off.
 
+## When a local model could be installed
+
+`{"ok": false, "tier": "offer_local"}` (exit 5): no tier is installed, but the
+probe found hardware that can run ComfyUI/Flux (`hardware`, `warnings`,
+`install.steps`). The install is tens of GB on the user's disk, so the decision
+is theirs.
+
+1. **Ask the user** whether to install or decline. Show the hardware summary,
+   the target folder and `install.downloadGB`. Do not draw an SVG yet.
+2. **If yes**, relay `install.steps` as written (they can do it, or tell you to).
+   Wait until they say it is running, then retry the same call.
+3. **If no**, call again with `decline_local_install: true` (CLI
+   `--decline-local`). That records `IMAGE_FORGE_LOCAL=declined`, the offer is
+   not repeated, and the result is `svg`; then hand-author the SVG. Deleting
+   that line from the env file undoes it, and an explicit `tier: comfy` ignores it.
+
+If the probe says the machine cannot run it, the result is plain `svg` with
+`local.feasible: false` and the reasons; say why and write the SVG.
+
 ## When nothing is installed at all
 
 The result comes back `{"ok": false, "tier": "svg"}` — every tier reported
 `binary_not_found`, `no_api_key` or `not_installed`, so there is nothing to
-switch on. Write the SVG yourself:
+switch on (and no local install was possible or wanted). Write the SVG yourself:
 
 - Commit it into the repo. Do not link an external banner service — GitHub
   proxies images through camo and those URLs break.

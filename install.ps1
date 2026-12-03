@@ -229,9 +229,9 @@ if (-not $SkipProbe) {
     if (Select-String -Path $envPath -Pattern '^\s*GEMINI_API_KEY\s*=\s*\S' -Quiet) { $hasKey = $true }
   }
   if ($hasKey) {
-    Write-Ok 'GEMINI_API_KEY is set - metered API tier available'
+    Write-Ok 'GEMINI_API_KEY is set - metered API available only via --tier gemini (not in the auto chain)'
   } else {
-    Write-Warn 'no GEMINI_API_KEY - metered API tier will be skipped'
+    Write-Ok 'no GEMINI_API_KEY - fine, the metered Gemini API is explicit-only and not in the auto chain'
   }
 }
 
